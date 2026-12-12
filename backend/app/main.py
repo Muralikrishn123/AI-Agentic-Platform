@@ -1,7 +1,8 @@
 import sys
 
 # Workaround for Python 3.14 + protobuf metaclass bug
-sys.modules['google._upb._message'] = None
+if sys.version_info >= (3, 14):
+    sys.modules['google._upb._message'] = None
 
 # Workaround for Windows Application Control policy blocking grpc native DLL (cygrpc)
 class MockObject:
@@ -12,7 +13,8 @@ class MockObject:
     def __getitem__(self, item):
         return self
 
-sys.modules['grpc._cython.cygrpc'] = MockObject()
+if sys.platform == 'win32':
+    sys.modules['grpc._cython.cygrpc'] = MockObject()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -200,7 +202,7 @@ app.include_router(config.router, prefix="/api/config", tags=["Config"])
 app.include_router(chatbot.router, prefix="/api/chatbot", tags=["Chatbot"])
 
 
-@app.get("/")
+@app.get("/api")
 async def root():
     """Root endpoint."""
     return {
@@ -241,3 +243,31 @@ async def list_capabilities():
     capability_registry = get_capability_registry()
     caps = capability_registry.list_capabilities()
     return {"capabilities": caps, "total": len(caps)}
+
+
+# ---- Serve the built React frontend (production / single-service deploy) ----
+import os
+from pathlib import Path
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+FRONTEND_DIST = Path(os.getenv("FRONTEND_DIST", Path(__file__).resolve().parents[2] / "frontend" / "dist"))
+
+if FRONTEND_DIST.is_dir():
+    if (FRONTEND_DIST / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa(full_path: str):
+        """Serve static files, falling back to index.html for React Router paths."""
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404)
+        file = (FRONTEND_DIST / full_path).resolve()
+        if full_path and file.is_file() and FRONTEND_DIST.resolve() in file.parents:
+            return FileResponse(file)
+        return FileResponse(FRONTEND_DIST / "index.html")
+else:
+    @app.get("/")
+    async def root_index():
+        return {"message": "Agentic AI Platform API", "version": "3.0.0", "status": "running"}
