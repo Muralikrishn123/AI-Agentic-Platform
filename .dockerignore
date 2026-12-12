@@ -1,0 +1,8 @@
+**/node_modules
+**/venv
+**/.venv
+**/__pycache__
+**/.env
+frontend/dist
+.git
+Agentic_AI_Platform_Submission
