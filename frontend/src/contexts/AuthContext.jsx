@@ -29,7 +29,7 @@ export function AuthProvider({ children }) {
           redirecting = true;
           logout();
           // Redirect to login page
-          window.location.href = '/login';
+          window.location.href = import.meta.env.VITE_DEMO === 'true' ? '#/login' : '/login';
         }
         return Promise.reject(error);
       }
