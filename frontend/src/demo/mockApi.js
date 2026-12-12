@@ -83,8 +83,10 @@ function buildSteps(req, hr, upTo = 4, baseTime = Date.now()) {
   return steps.slice(0, upTo + 1);
 }
 
+const HITL_MESSAGE = 'The B2B plugin has qualified the prospects. Review and approve them in HITL Approvals before outreach.';
+
 /* ── In-memory state (persisted per browser session) ─────────────────────── */
-const KEY = 'demo_state_v1';
+const KEY = 'demo_state_v2';
 function seed() {
   const r1 = 'Find hospitals and colleges in Hyderabad with large rooftops suitable for solar installation';
   const r2 = 'Shortlist backend developers with FastAPI and cloud experience for a startup';
@@ -93,16 +95,20 @@ function seed() {
     return { workflow_id: id, user_request: req, status: 'completed', steps: buildSteps(req, hr, 4, base), errors: [], execution_time: 15.2,
       created_at: new Date(base).toISOString(), completed_at: new Date(base + 15200).toISOString() };
   };
+  const b2b = mk('wf_demo0001', r1, false, 95);
+  b2b.hitl_status = 'pending';
+  b2b.hitl_message = HITL_MESSAGE;
   return {
-    workflows: [mk('wf_demo0002', r2, true, 42), mk('wf_demo0001', r1, false, 95)],
+    workflows: [mk('wf_demo0002', r2, true, 42), b2b],
     running: {},
-    hitlDone: false,
+    approvals: { wf_demo0001: { status: 'pending', created_at: b2b.completed_at } },
     customPlugins: [],
     config: null,
   };
 }
 let state;
 try { state = JSON.parse(sessionStorage.getItem(KEY)) || seed(); } catch { state = seed(); }
+if (!state.approvals) state.approvals = {};
 const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ } };
 
 function liveWorkflow(id) {
@@ -122,6 +128,12 @@ function liveWorkflow(id) {
       wf.status = 'completed';
       wf.execution_time = 15.2;
       wf.completed_at = now();
+      if (!hr) {
+        // B2B results need a human to approve the prospects before outreach.
+        wf.hitl_status = 'pending';
+        wf.hitl_message = HITL_MESSAGE;
+        state.approvals[id] = { status: 'pending', created_at: wf.completed_at };
+      }
       delete state.running[id];
     }
     save();
@@ -145,12 +157,31 @@ const CAPABILITIES = [
   { name: 'candidate_matching', description: 'Rank candidates against job requirements', category: 'analysis', agent: 'CandidateMatchExplanationAgent' },
 ];
 
-function pendingApprovals() {
-  if (state.hitlDone) return [];
-  const pd = b2bPluginData();
-  return [{ workflow_id: 'wf_demo0001', status: 'pending', review_type: 'b2b_prospects', created_at: ago(90),
-    user_request: state.workflows.find(w => w.workflow_id === 'wf_demo0001')?.user_request || '',
-    review_items: pd.prospect_list.slice(0, 3) }];
+function listApprovals(onlyPending = false) {
+  state.workflows.forEach(w => liveWorkflow(w.workflow_id));
+  return state.workflows
+    .filter(w => state.approvals[w.workflow_id])
+    .map(w => {
+      const a = state.approvals[w.workflow_id];
+      const pd = w.steps.find(s => s.step === 'plugin_execution')?.data || b2bPluginData();
+      return { workflow_id: w.workflow_id, status: a.status, review_type: 'b2b_prospects', created_at: a.created_at || ago(5),
+        decided_at: a.decided_at, notes: a.notes, user_request: w.user_request, review_items: pd.prospect_list || [] };
+    })
+    .filter(a => !onlyPending || a.status === 'pending');
+}
+
+function decideApproval(body = {}) {
+  const id = body.workflow_id;
+  const a = state.approvals[id];
+  if (!a) throw { status: 404, data: { detail: 'No approval found for this workflow' } };
+  a.status = body.action === 'reject' ? 'rejected' : 'approved';
+  a.decided_at = now();
+  a.notes = body.notes || null;
+  const wf = state.workflows.find(w => w.workflow_id === id);
+  if (wf) wf.hitl_status = a.status;
+  save();
+  const n = (body.approved_item_ids || []).length;
+  return { success: true, message: a.status === 'approved' ? `Approved ${n} prospect(s) for outreach (demo)` : 'Rejected (demo)' };
 }
 
 function chatbotAnswer(q = '') {
@@ -242,9 +273,9 @@ function route(method, url, body) {
     return { success: true };
   }
 
-  if (path === '/api/hitl/pending') return pendingApprovals();
-  if (path === '/api/hitl') return pendingApprovals();
-  if (path === '/api/hitl/action') { state.hitlDone = true; save(); return { success: true, message: 'Decision recorded (demo)' }; }
+  if (path === '/api/hitl/pending') return listApprovals(true);
+  if (path === '/api/hitl') return listApprovals(false);
+  if (path === '/api/hitl/action' && m === 'post') return decideApproval(body);
 
   if (path === '/api/config') {
     if (m === 'post') { state.config = body; save(); return { success: true }; }
