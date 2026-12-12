@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
@@ -12,11 +12,15 @@ import Config from './pages/Config';
 import Results from './pages/Results';
 import Layout from './components/Layout';
 import PrivateRoute from './components/PrivateRoute';
+import { IS_DEMO } from './demo/setup';
+
+// GitHub Pages can't rewrite URLs, so the demo build uses hash routes (/#/dashboard).
+const Router = IS_DEMO ? HashRouter : BrowserRouter;
 
 function App() {
   return (
     <AuthProvider>
-      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
@@ -33,7 +37,7 @@ function App() {
             <Route path="results/:workflowId" element={<Results />} />
           </Route>
         </Routes>
-      </BrowserRouter>
+      </Router>
     </AuthProvider>
   );
 }
